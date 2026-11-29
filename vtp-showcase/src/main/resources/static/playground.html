@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playground — VTP</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/mark.svg" alt=""><span>VTP <small>Playground</small></span></a>
+    <nav>
+      <a href="/#fonctionnalites">Fonctionnalités</a>
+      <a href="/swagger-ui.html">API</a>
+      <a class="btn btn-ghost btn-sm" href="/">&larr; Accueil</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="pg-head">
+    <div>
+      <h1>Playground</h1>
+      <p>Le vrai processeur VTP tourne dans javac côté serveur (<code>-proc:only</code>) : rien n'est exécuté, tout est analysé.</p>
+    </div>
+    <div class="toolbar">
+      <label for="preset" class="hint">Exemple</label>
+      <select id="preset" aria-label="Exemple"></select>
+      <button id="run" class="btn btn-primary btn-sm" type="button">Compiler</button>
+    </div>
+  </div>
+  <p class="hint" id="preset-desc"></p>
+
+  <div class="pg-grid">
+    <div class="grid" style="gap:14px">
+      <div class="panel">
+        <div class="bar"><span id="entity-name">Entité @VtpEntity</span></div>
+        <div class="editor"><pre id="entity-hl" aria-hidden="true"></pre><textarea id="entity" spellcheck="false" aria-label="Source de l'entité"></textarea></div>
+      </div>
+      <div class="panel">
+        <div class="bar"><span id="usage-name">Code utilisant les projections</span><span class="status"><span class="dot" id="dot"></span> <span id="status">prêt</span></span></div>
+        <div class="editor tall"><pre id="usage-hl" aria-hidden="true"></pre><textarea id="usage" spellcheck="false" aria-label="Code d'usage"></textarea></div>
+      </div>
+      <div class="opts">
+        <label>Liste noire additionnelle <input type="text" id="blacklist" placeholder="ex. prixAchat,iban" size="18"></label>
+        <label><input type="checkbox" id="mergeNulls"> merge() écrase avec null</label>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="panel output">
+        <div class="tabs" id="tabs"></div>
+        <pre id="generated"><span class="empty">Les records générés apparaîtront ici.</span></pre>
+      </div>
+      <h3>Diagnostics</h3>
+      <ul class="diags" id="diags"></ul>
+      <h3>Registre de compilation</h3>
+      <ul class="registry card" id="registry" style="padding:6px 16px"></ul>
+    </div>
+  </div>
+</main>
+
+<script src="/assets/highlight.js"></script>
+<script src="/assets/playground.js"></script>
+</body>
+</html>

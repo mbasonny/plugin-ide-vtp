@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">VTP - Virtual Type Projections</title>
+  <rect width="512" height="512" rx="0" fill="#F7F5EF"/>
+  <g transform="translate(136 70)">
+    <rect x="0" y="0" width="240" height="240" rx="52" fill="#0B5D4E"/>
+    <rect x="38" y="38" width="104" height="104" rx="18" fill="none" stroke="#9FE3CF" stroke-width="10" stroke-dasharray="20 14" stroke-linecap="round"/>
+    <path d="M118 118 L150 150" stroke="#F2A33A" stroke-width="12" stroke-linecap="round"/>
+    <rect x="104" y="104" width="100" height="100" rx="18" fill="#F2A33A"/>
+    <path d="M128 140 h52 M128 160 h36 M128 180 h44" stroke="#0B5D4E" stroke-width="10" stroke-linecap="round"/>
+  </g>
+  <text x="256" y="400" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="92" font-weight="800" letter-spacing="6" fill="#14181F">VTP</text>
+  <text x="256" y="446" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="27" font-weight="600" letter-spacing="2.5" fill="#0B5D4E">VIRTUAL TYPE PROJECTIONS</text>
+</svg>

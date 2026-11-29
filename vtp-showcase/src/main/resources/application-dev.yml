@@ -1,0 +1,10 @@
+# Developer profile: verbose logs, no caching of static assets.
+logging:
+  level:
+    dev.sonnymba.vtp: DEBUG
+
+spring:
+  web:
+    resources:
+      cache:
+        period: 0

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VTP — Virtual Type Projections</title>
+  <meta name="description" content="Déclarez vos DTO par leur nom : un processeur de compilation Java génère des records immuables avec of(), toEntity() et merge(), sans fichier ni framework.">
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/assets/mark.svg" alt=""><span>VTP <small>Virtual Type Projections</small></span></a>
+    <nav>
+      <a href="#fonctionnalites">Fonctionnalités</a>
+      <a href="#fonctionnement" class="hide-sm">Fonctionnement</a>
+      <a href="#demo" class="hide-sm">Démo live</a>
+      <a href="/swagger-ui.html">API</a>
+      <a class="btn btn-primary btn-sm" href="/playground.html">Ouvrir le playground</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <div>
+        <span class="eyebrow">Java 21 · records · annotation processing</span>
+        <h1>Vos DTO existent <em>par leur nom</em>.<br>Pas de fichier. Pas de mapper.</h1>
+        <p class="lead">Écrivez <code>DTOProduitPrix_achatNom</code> dans une signature : VTP analyse l'arbre syntaxique,
+          valide chaque champ et génère à la compilation un <b>record Java immuable</b> avec ses méthodes
+          <code>of()</code>, <code>toEntity()</code> et <code>merge()</code> — sans aucune dépendance à l'exécution.</p>
+        <div class="ctas">
+          <a class="btn btn-primary" href="/playground.html">Essayer le playground &rarr;</a>
+          <a class="btn btn-ghost" href="#demo">Voir l'API de démo</a>
+        </div>
+        <div class="meta">
+          <span>Accès direct, <b>sans compte</b></span>
+          <span><b>0</b> dépendance runtime</span>
+          <span>Compatible <b>Spring Boot 3</b></span>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="window">
+          <div class="bar"><i></i><i></i><i></i><span>CatalogueService.java</span></div>
+          <pre id="hero-usage"></pre>
+        </div>
+        <div class="window gen">
+          <div class="bar"><i></i><i></i><i></i><span>généré · DTOProduitPrix_achatNom.java</span></div>
+          <pre id="hero-record"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="fonctionnalites">
+    <div class="wrap">
+      <div class="section-title">
+        <span class="kicker">Fonctionnalités</span>
+        <h2>La couche DTO la plus répétitive de Spring, réduite à un nom de type.</h2>
+        <p>Un processeur d'annotations javac remplace les fichiers DTO, les mappers et Lombok pour les données immuables.</p>
+      </div>
+      <div class="grid grid-3">
+        <article class="card"><div class="icon">DTO</div><h3>Déclarés par leur nom</h3>
+          <p>Convention <code>DTO[Entité][Champs]</code>, l'underscore pour les champs composés : <code>Prix_achat</code> &rarr; <code>prixAchat</code>.</p></article>
+        <article class="card"><div class="icon amber">AST</div><h3>Validation en temps réel</h3>
+          <p>Champ inconnu ou mal orthographié : erreur de compilation positionnée sur l'identifiant, avec suggestion, visible dans l'IDE.</p></article>
+        <article class="card"><div class="icon">f()</div><h3>of(), toEntity(), merge()</h3>
+          <p>Extraction, conversion descendante et mise à jour ciblée générées, plus <code>ofAll()</code> pour les collections.</p></article>
+        <article class="card"><div class="icon red">!</div><h3>Liste noire à la compilation</h3>
+          <p><code>password</code>, <code>motDePasse</code>, <code>token</code>, <code>secret</code> ou <code>@VtpSensitive</code> : la build échoue avant toute fuite.</p></article>
+        <article class="card"><div class="icon amber">id</div><h3>Merge assaini</h3>
+          <p>Identifiants techniques et dates de création ne sont jamais écrits par <code>toEntity()</code> ni <code>merge()</code>.</p></article>
+        <article class="card"><div class="icon">1&times;</div><h3>Registre unique</h3>
+          <p>Chaque projection est générée une seule fois ; alias locaux via <code>@VtpAlias</code> et détection des doublons.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="fonctionnement" class="dark">
+    <div class="wrap">
+      <div class="section-title">
+        <span class="kicker">Fonctionnement</span>
+        <h2>Un compilateur fantôme entre votre code et javac.</h2>
+        <p>L'IDE (ou Maven) lance le processeur à chaque compilation : aucune réflexion, aucun proxy, rien au runtime.</p>
+      </div>
+      <div class="steps">
+        <div class="step"><h3>Écrire le nom</h3><p>Utilisez <code>DTOProduitNomPrix_vente</code> dans une signature, un générique, une variable locale ou un appel statique.</p></div>
+        <div class="step"><h3>Analyser l'AST</h3><p>Le processeur parcourt l'arbre syntaxique javac, résout l'entité <code>@VtpEntity</code> et valide chaque champ contre la politique de sécurité.</p></div>
+        <div class="step"><h3>Générer une fois</h3><p>Le registre de compilation émet le <code>record</code> dans le paquet de l'entité, copie les contraintes Bean Validation et écrit l'index.</p></div>
+      </div>
+      <div class="diagram"><pre>
+  Code source ──► javac ──► VtpProcessor (round n)
+     │                         ├─ scan AST (Trees API)  : identifiants DTO[Entité][Champs]
+     │                         ├─ ProjectionName        : Produit + [prixAchat, nom]
+     │                         ├─ SecurityPolicy        : liste noire / champs protégés
+     │                         ├─ ProjectionRegistry    : une seule génération par projection
+     │                         └─ RecordGenerator       : record + of() / ofAll() / toEntity() / merge()
+     ▼                                   │
+  Bytecode de l'application ◄── round n+1 compile les records générés  ──►  META-INF/vtp/projections.idx
+</pre></div>
+    </div>
+  </section>
+
+  <section id="demo">
+    <div class="wrap">
+      <div class="section-title">
+        <span class="kicker">Démo live</span>
+        <h2>Une vraie API REST, zéro DTO écrit à la main.</h2>
+        <p>Ce catalogue fictif (produits du Cameroun et du Québec) est servi par <code>GET /api/produits</code> avec la projection
+          <code>ProduitCatalogue</code>. Les champs sensibles de l'entité ne peuvent pas sortir.</p>
+      </div>
+      <div class="split">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Réf.</th><th>Produit</th><th>Catégorie</th><th class="num">Prix (FCFA)</th><th class="num">Stock</th></tr></thead>
+            <tbody id="catalogue"><tr><td colspan="5" class="hint">Chargement du catalogue…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Registre de compilation</h3>
+          <p class="hint">Projections générées lors de la compilation de cette application (<code>/api/registry</code>).</p>
+          <ul class="registry" id="registry"></ul>
+          <p style="margin-top:14px"><a href="/swagger-ui.html">Explorer l'API dans Swagger UI &rarr;</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="cta-band">
+        <div>
+          <h2>Collez une entité, tapez un nom, voyez le record.</h2>
+          <p>Le playground exécute le vrai processeur javac côté serveur et souligne les erreurs pendant la frappe.</p>
+        </div>
+        <a class="btn btn-amber" href="/playground.html">Ouvrir le playground &rarr;</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>VTP — Virtual Type Projections · Projet personnel de Sonny MBA · Licence MIT</span>
+    <span><a href="/swagger-ui.html">API</a> · <a href="/actuator/health">Santé</a> · <a href="/playground.html">Playground</a></span>
+  </div>
+</footer>
+
+<script src="/assets/highlight.js"></script>
+<script src="/assets/landing.js"></script>
+</body>
+</html>

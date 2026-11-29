@@ -24,7 +24,7 @@
         <module>vtp-annotations</module>
         <module>vtp-processor</module>
         <module>vtp-sample</module>
-        <!--SHOWCASE-->
+        <module>vtp-showcase</module>
     </modules>
 
     <properties>
