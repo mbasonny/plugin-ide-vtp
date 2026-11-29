@@ -116,6 +116,10 @@ public class PresetCatalog {
                         public DTOProduitNomPrix_ventee tarif(Produit produit) {
                             return DTOProduitNomPrix_ventee.of(produit);
                         }
+
+                        public DTOProduitNomStock disponibilite(Produit produit) {
+                            return DTOProduitNomStock.of(produit);
+                        }
                     }
                     """),
             new Preset("blacklist", "Liste noire",

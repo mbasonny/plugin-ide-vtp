@@ -1,0 +1,19 @@
+# Full stack: the showcase serves the landing page, the playground and the REST API.
+# No database is needed: the demo catalogue lives in memory and is re-seeded at start-up.
+name: vtp
+
+services:
+  showcase:
+    build: .
+    image: vtp-showcase:1.0.0
+    container_name: vtp-showcase
+    environment:
+      PORT: 8109
+      VTP_DEMO_SEED: ${VTP_DEMO_SEED:-true}
+      VTP_PLAYGROUND_MAX_CONCURRENT: ${VTP_PLAYGROUND_MAX_CONCURRENT:-2}
+      VTP_PLAYGROUND_TIMEOUT: ${VTP_PLAYGROUND_TIMEOUT:-10s}
+      JAVA_OPTS: ${JAVA_OPTS:--Xmx384m -XX:+UseSerialGC}
+    ports:
+      - "${VTP_PORT:-8109}:8109"
+    mem_limit: 768m
+    restart: unless-stopped

@@ -21,7 +21,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ApiExceptionHandler {
 
-    private static final URI TYPE_VALIDATION = URI.create("https://vtp.dev/errors/validation");
+    private static final URI TYPE_VALIDATION = URI.create("urn:vtp:problem:validation");
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail validation(MethodArgumentNotValidException ex) {
