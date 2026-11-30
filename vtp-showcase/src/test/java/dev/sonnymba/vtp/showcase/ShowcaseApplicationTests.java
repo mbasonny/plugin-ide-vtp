@@ -60,7 +60,9 @@ class ShowcaseApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].name", hasItem("ProduitCatalogue")))
                 .andExpect(jsonPath("$[*].name", hasItem("DTOProduitNomPrix_vente")))
-                .andExpect(jsonPath("$.length()").value(5));
+                // main index (5 projections) merged with the test-scope one (json package)
+                .andExpect(jsonPath("$[*].name", hasItem("FactureJson")))
+                .andExpect(jsonPath("$.length()").value(9));
     }
 
     @Test

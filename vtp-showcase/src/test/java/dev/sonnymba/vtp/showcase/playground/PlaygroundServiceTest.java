@@ -64,6 +64,28 @@ class PlaygroundServiceTest {
     }
 
     @Test
+    void relationsPresetFlattensAndNests() {
+        var response = run("relations");
+
+        assertThat(response.diagnostics()).noneMatch(d -> d.kind().equals("ERROR"));
+        assertThat(response.generated()).extracting(PlaygroundDtos.GeneratedRecord::name).containsExactlyInAnyOrder(
+                "DTOCommandeNumeroClient__nomClient__ville", "CommandeDetail", "DTOClientNomVille", "DTOLigneCommandeDesignationQuantite");
+        assertThat(response.generated()).filteredOn(g -> g.name().equals("CommandeDetail")).singleElement()
+                .satisfies(g -> assertThat(g.source()).contains("java.util.List<com.boutique.vente.DTOLigneCommandeDesignationQuantite> lignes"));
+    }
+
+    @Test
+    void rawRelationPresetFails() {
+        var response = run("relation-brute");
+
+        assertThat(response.success()).isFalse();
+        assertThat(response.diagnostics()).anyMatch(d -> d.message().contains("association to @VtpEntity Client")
+                && d.message().contains("Client__nom"));
+        assertThat(response.diagnostics()).anyMatch(d -> d.message().contains("'motDePasse' of Client (via client) is blacklisted"));
+        assertThat(response.generated()).isEmpty();
+    }
+
+    @Test
     void extraBlacklistOptionIsApplied() {
         Preset p = presets.find("specification").orElseThrow();
 

@@ -74,6 +74,52 @@ public class PresetCatalog {
             }
             """;
 
+    private static final String COMMANDE = """
+            package com.boutique.vente;
+
+            import dev.sonnymba.vtp.annotations.VtpEntity;
+            import java.util.ArrayList;
+            import java.util.List;
+
+            // Associations détectées par type : Client et LigneCommande sont des @VtpEntity
+            @VtpEntity
+            public class Commande {
+                private Long id;
+                private String numero;
+                private Client client;                                  // @ManyToOne
+                private List<LigneCommande> lignes = new ArrayList<>(); // @OneToMany
+
+                public Long getId() { return id; }
+                public String getNumero() { return numero; }
+                public void setNumero(String numero) { this.numero = numero; }
+                public Client getClient() { return client; }
+                public void setClient(Client client) { this.client = client; }
+                public List<LigneCommande> getLignes() { return lignes; }
+            }
+
+            @VtpEntity
+            class Client {
+                private Long id;
+                private String nom;
+                private String ville;
+                private String motDePasse;
+
+                public Long getId() { return id; }
+                public String getNom() { return nom; }
+                public String getVille() { return ville; }
+                public String getMotDePasse() { return motDePasse; }
+            }
+
+            @VtpEntity
+            class LigneCommande {
+                private String designation;
+                private int quantite;
+
+                public String getDesignation() { return designation; }
+                public int getQuantite() { return quantite; }
+            }
+            """;
+
     private final List<Preset> presets = List.of(
             new Preset("specification", "Exemple de la spécification",
                     "DTOProduitPrix_achatNom : l'underscore cible le champ composé prixAchat.",
@@ -156,6 +202,47 @@ public class PresetCatalog {
                         // Même projection, autre ordre : doublon détecté par le registre
                         public DTOProduitPrix_venteNom doublon(Produit p) {
                             return DTOProduitPrix_venteNom.of(p);
+                        }
+                    }
+                    """),
+            new Preset("relations", "Relations JPA",
+                    "Client__nom aplatit une association (null-safe) ; nested projette le client et les lignes en records imbriqués.",
+                    COMMANDE, """
+                    package com.boutique.vente;
+
+                    import dev.sonnymba.vtp.annotations.VtpAlias;
+                    import java.util.List;
+
+                    @VtpAlias(name = "CommandeDetail", target = "DTOCommandeNumeroClientLignes",
+                              nested = {"client=DTOClientNomVille", "lignes=DTOLigneCommandeDesignationQuantite"})
+                    public class CommandeService {
+
+                        // String clientNom = client == null ? null : client.getNom()
+                        public List<DTOCommandeNumeroClient__nomClient__ville> liste(List<Commande> commandes) {
+                            return DTOCommandeNumeroClient__nomClient__ville.ofAll(commandes);
+                        }
+
+                        // record imbriqué DTOClientNomVille + List<DTOLigneCommandeDesignationQuantite>
+                        public CommandeDetail detail(Commande commande) {
+                            return CommandeDetail.of(commande);
+                        }
+                    }
+                    """),
+            new Preset("relation-brute", "Relation brute refusée",
+                    "Projeter l'entité Client telle quelle est une erreur de compilation, qui propose Client__nom ou nested ; la liste noire traverse les relations.",
+                    COMMANDE, """
+                    package com.boutique.vente;
+
+                    public class ExportService {
+
+                        // Copier l'entité Client : fuite de champs, lazy loading, JSON infini -> refusé
+                        public DTOCommandeNumeroClient brut(Commande c) {
+                            return DTOCommandeNumeroClient.of(c);
+                        }
+
+                        // La liste noire s'applique à travers la navigation
+                        public DTOCommandeNumeroClient__mot_de_passe fuite(Commande c) {
+                            return DTOCommandeNumeroClient__mot_de_passe.of(c);
                         }
                     }
                     """));

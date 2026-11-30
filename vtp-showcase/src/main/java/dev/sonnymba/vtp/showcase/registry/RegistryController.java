@@ -5,8 +5,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Enumeration;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,11 +45,19 @@ public class RegistryController {
                 .toList();
     }
 
+    /** Every module (jar, class directory) that used VTP ships its own index: merge them all. */
     private static List<Projection> load() {
-        try (InputStream in = RegistryController.class.getClassLoader().getResourceAsStream("META-INF/vtp/projections.idx")) {
-            return in == null ? List.of() : parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        List<Projection> all = new ArrayList<>();
+        try {
+            Enumeration<URL> indexes = RegistryController.class.getClassLoader().getResources("META-INF/vtp/projections.idx");
+            while (indexes.hasMoreElements()) {
+                try (InputStream in = indexes.nextElement().openStream()) {
+                    all.addAll(parse(new String(in.readAllBytes(), StandardCharsets.UTF_8)));
+                }
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        return List.copyOf(all);
     }
 }

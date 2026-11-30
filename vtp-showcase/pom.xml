@@ -30,7 +30,7 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         </dependency>
-        <!-- annotations: SOURCE retention, kept at runtime only to feed the playground compiler -->
+        <!-- annotations: compile-time markers (CLASS retention), kept at runtime only to feed the playground compiler -->
         <dependency>
             <groupId>dev.sonnymba.vtp</groupId>
             <artifactId>vtp-annotations</artifactId>
