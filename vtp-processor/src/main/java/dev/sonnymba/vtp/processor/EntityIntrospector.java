@@ -99,87 +99,94 @@ final class EntityIntrospector {
                                     List<ExecutableElement> methods, boolean record) {
         String name = field.getSimpleName().toString();
         TypeMirror fieldType = memberType(owner, field);
-        String capitalized = Character.toUpperCase(name.charAt(0)) + name.substring(1);
         boolean primitiveBoolean = fieldType.getKind() == TypeKind.BOOLEAN;
-        boolean booleanType = primitiveBoolean || isType(fieldType, "java.lang.Boolean");
+        boolean isPrefixed = primitiveBoolean && name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2));
 
-        List<String> getterNames = new ArrayList<>();
-        if (record) {
-            getterNames.add(name);
-        }
-        if (primitiveBoolean && name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2))) {
-            getterNames.add(name); // boolean isActif -> isActif()
-        }
-        if (booleanType) {
-            getterNames.add("is" + capitalized);
-        }
-        getterNames.add("get" + capitalized);
-
-        ExecutableElement getter = getterNames.stream().map(n -> findMethod(methods, n, 0)).filter(m -> m != null).findFirst().orElse(null);
+        ExecutableElement getter = getterNames(name, fieldType, record, isPrefixed).stream()
+                .map(n -> findMethod(methods, n, 0)).filter(m -> m != null).findFirst().orElse(null);
         TypeMirror componentType = fieldType;
         boolean optionalGetter = false;
         String getterName;
         if (getter != null) {
             getterName = getter.getSimpleName().toString();
             TypeMirror returned = ((ExecutableType) types.asMemberOf(owner, getter)).getReturnType();
-            Optional<TypeMirror> wrapped = optionalArgument(returned);
-            if (wrapped.isPresent() && !types.isSameType(returned, fieldType)
-                    && types.isSameType(wrapped.get(), boxed(fieldType))) {
-                optionalGetter = true; // Optional<String> getSurnom() over a String field
-            } else {
-                componentType = returned;
-            }
+            optionalGetter = isOptionalOf(returned, fieldType); // Optional<String> getSurnom() over a String field
+            componentType = optionalGetter ? fieldType : returned;
         } else {
             // Lombok may not have run yet (processor ordering): trust its naming convention.
-            getterName = lombok(level, field, "lombok.Getter") ? lombokGetter(name, primitiveBoolean) : null;
+            getterName = lombok(level, field, "lombok.Getter") ? (isPrefixed ? name : lombokGetter(name, primitiveBoolean)) : null;
         }
-
-        String setter = null;
-        if (!record) {
-            String setterName = primitiveBoolean && name.length() > 2 && name.startsWith("is") && Character.isUpperCase(name.charAt(2))
-                    ? "set" + name.substring(2) : "set" + capitalized;
-            ExecutableElement method = findMethod(methods, setterName, 1);
-            if (method != null) {
-                TypeMirror parameter = ((ExecutableType) types.asMemberOf(owner, method)).getParameterTypes().get(0);
-                setter = types.isAssignable(componentType, parameter) ? setterName : null;
-            } else if (!field.getModifiers().contains(Modifier.FINAL) && lombok(level, field, "lombok.Setter")) {
-                setter = setterName;
-            }
-        }
+        String setter = record ? null : setter(owner, level, field, methods, componentType, "set" + capitalize(isPrefixed ? name.substring(2) : name));
 
         boolean sensitive = hasAnnotation(field, SENSITIVE) || policy.isBlacklisted(name);
         boolean readOnly = hasAnnotation(field, PROTECTED) || policy.isProtected(name);
-        List<String> constraints = new ArrayList<>();
-        for (AnnotationMirror mirror : field.getAnnotationMirrors()) {
-            String annotation = qualifiedName(mirror);
-            if (annotation.startsWith("jakarta.validation.constraints.") || annotation.startsWith("javax.validation.constraints.")) {
-                constraints.add(mirror.toString());
-            }
+        List<String> constraints = field.getAnnotationMirrors().stream()
+                .filter(m -> qualifiedName(m).startsWith("jakarta.validation.constraints.")
+                        || qualifiedName(m).startsWith("javax.validation.constraints."))
+                .map(AnnotationMirror::toString).toList();
+        Map.Entry<EntityProperty.Association, String> association = association(componentType);
+        return new EntityProperty(name, TypeNames.render(componentType), componentType.getKind().isPrimitive(), getterName, setter,
+                sensitive, readOnly, constraints, association.getKey(), association.getValue(), optionalGetter);
+    }
+
+    private static String capitalize(String name) {
+        return Character.toUpperCase(name.charAt(0)) + name.substring(1);
+    }
+
+    /** Accessor names to look for, in order: {@code nom()} for records, {@code isX()} for booleans, {@code getX()}. */
+    private static List<String> getterNames(String name, TypeMirror type, boolean record, boolean isPrefixed) {
+        List<String> names = new ArrayList<>();
+        if (record || isPrefixed) {
+            names.add(name);
         }
-        EntityProperty.Association association = EntityProperty.Association.NONE;
-        String target = navigableType(componentType);
-        TypeElement entity = entityOf(componentType);
+        if (type.getKind() == TypeKind.BOOLEAN || isType(type, "java.lang.Boolean")) {
+            names.add("is" + capitalize(name));
+        }
+        names.add("get" + capitalize(name));
+        return names;
+    }
+
+    private boolean isOptionalOf(TypeMirror returned, TypeMirror fieldType) {
+        Optional<TypeMirror> wrapped = optionalArgument(returned);
+        return wrapped.isPresent() && !types.isSameType(returned, fieldType) && types.isSameType(wrapped.get(), boxed(fieldType));
+    }
+
+    /** Public setter accepting the component type, or the one Lombok will generate. */
+    private String setter(DeclaredType owner, TypeElement level, VariableElement field, List<ExecutableElement> methods,
+                          TypeMirror componentType, String setterName) {
+        ExecutableElement method = findMethod(methods, setterName, 1);
+        if (method != null) {
+            TypeMirror parameter = ((ExecutableType) types.asMemberOf(owner, method)).getParameterTypes().get(0);
+            return types.isAssignable(componentType, parameter) ? setterName : null;
+        }
+        return !field.getModifiers().contains(Modifier.FINAL) && lombok(level, field, "lombok.Setter") ? setterName : null;
+    }
+
+    /**
+     * Classifies a component type: a {@code @VtpEntity} (to-one), a {@code Collection} of one
+     * (to-many), an entity hidden in a {@code Map}, an {@code Optional} or an array
+     * (unsupported), or a plain value. The value is the target type for navigation.
+     */
+    private Map.Entry<EntityProperty.Association, String> association(TypeMirror type) {
+        TypeElement entity = entityOf(type);
         if (entity != null) {
-            association = EntityProperty.Association.ONE;
-            target = entity.getQualifiedName().toString();
-        } else if (componentType instanceof DeclaredType declared) {
-            TypeElement element = (TypeElement) declared.asElement();
+            return Map.entry(EntityProperty.Association.ONE, entity.getQualifiedName().toString());
+        }
+        if (type instanceof ArrayType array && entityOf(array.getComponentType()) != null) {
+            return Map.entry(EntityProperty.Association.UNSUPPORTED, entityOf(array.getComponentType()).getQualifiedName().toString());
+        }
+        if (type instanceof DeclaredType declared) {
             List<TypeElement> arguments = declared.getTypeArguments().stream().map(this::entityOf).filter(e -> e != null).toList();
             if (!arguments.isEmpty()) {
-                boolean collection = types.isAssignable(types.erasure(declared),
-                        types.erasure(elements.getTypeElement("java.util.Collection").asType()))
-                        && declared.getTypeArguments().size() == 1;
-                association = collection ? EntityProperty.Association.MANY : EntityProperty.Association.UNSUPPORTED;
-                target = arguments.get(0).getQualifiedName().toString();
-            } else if (element.getQualifiedName().toString().startsWith("java.")) {
-                target = null;
+                boolean collection = declared.getTypeArguments().size() == 1 && types.isAssignable(types.erasure(declared),
+                        types.erasure(elements.getTypeElement("java.util.Collection").asType()));
+                return Map.entry(collection ? EntityProperty.Association.MANY : EntityProperty.Association.UNSUPPORTED,
+                        arguments.get(0).getQualifiedName().toString());
             }
-        } else if (componentType instanceof ArrayType array && entityOf(array.getComponentType()) != null) {
-            association = EntityProperty.Association.UNSUPPORTED;
-            target = entityOf(array.getComponentType()).getQualifiedName().toString();
         }
-        return new EntityProperty(name, TypeNames.render(componentType), componentType.getKind().isPrimitive(), getterName, setter,
-                sensitive, readOnly, constraints, association, target, optionalGetter);
+        String navigable = navigableType(type);
+        return navigable == null ? new java.util.AbstractMap.SimpleEntry<>(EntityProperty.Association.NONE, null)
+                : Map.entry(EntityProperty.Association.NONE, navigable);
     }
 
     /** Field type seen from the entity, so that {@code ID id} of {@code BaseEntity<Long>} becomes {@code Long}. */
