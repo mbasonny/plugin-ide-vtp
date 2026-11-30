@@ -62,6 +62,23 @@ writes, the generated sources, and the processor itself, with an approximate cyc
 complexity (1 + `if`/`for`/`while`/`case`/`catch`/`&&`/`||`/`?:` per method, regex-based: an
 order of magnitude, not a parser-based metric).
 
+## Results on the reference machine (2026-11-29)
+
+The main README reports run 1 (load average 6 to 10, tight ranges). A second run of the same
+script under heavier load (load average up to 33) gave wider ranges but the same picture:
+
+| Build | Run 1 wall / CPU (s) | Run 2 wall / CPU (s) |
+|---|---|---|
+| vtp | 4.56 / 17.4 | 7.04 / 16.9 |
+| handwritten | 3.80 / 14.4 | 4.91 / 13.7 |
+| mapstruct | 5.77 / 22.4 | 7.62 / 21.9 |
+| vtp-full / handwritten-full / mapstruct-full | 4.78 / 3.46 / 6.13 | 5.42 / 4.86 / 6.84 |
+| vtp-inc / handwritten-inc / mapstruct-inc | 1.00 / 1.01 / 1.76 | 1.34 / 1.59 / 1.63 |
+
+CPU time is the most stable signal: VTP costs about 3 s of CPU for 200 projections in both runs.
+Maven incremental check on `vtp-sample` (one field added, no `clean`, stale generated records in
+`target/classes`): rebuild succeeds in 3.6 s, Maven overhead included.
+
 ## Caveats
 
 - Measured on a shared developer machine (8 CPUs, 15 GiB, other builds running: load average
