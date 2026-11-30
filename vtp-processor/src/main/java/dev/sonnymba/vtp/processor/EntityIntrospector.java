@@ -3,6 +3,7 @@ package dev.sonnymba.vtp.processor;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +58,7 @@ final class EntityIntrospector {
         }
         DeclaredType owner = (DeclaredType) type.asType();
         boolean record = type.getKind() == ElementKind.RECORD;
-        List<ExecutableElement> methods = ElementFilter.methodsIn(elements.getAllMembers(type));
+        Map<String, List<ExecutableElement>> methods = accessors(type);
         Set<String> seen = new LinkedHashSet<>();
         List<EntityProperty> properties = new ArrayList<>();
         for (TypeElement level : hierarchy) {
@@ -96,7 +97,7 @@ final class EntityIntrospector {
     }
 
     private EntityProperty property(DeclaredType owner, TypeElement level, VariableElement field,
-                                    List<ExecutableElement> methods, boolean record) {
+                                    Map<String, List<ExecutableElement>> methods, boolean record) {
         String name = field.getSimpleName().toString();
         TypeMirror fieldType = memberType(owner, field);
         boolean primitiveBoolean = fieldType.getKind() == TypeKind.BOOLEAN;
@@ -152,7 +153,7 @@ final class EntityIntrospector {
     }
 
     /** Public setter accepting the component type, or the one Lombok will generate. */
-    private String setter(DeclaredType owner, TypeElement level, VariableElement field, List<ExecutableElement> methods,
+    private String setter(DeclaredType owner, TypeElement level, VariableElement field, Map<String, List<ExecutableElement>> methods,
                           TypeMirror componentType, String setterName) {
         ExecutableElement method = findMethod(methods, setterName, 1);
         if (method != null) {
@@ -280,14 +281,29 @@ final class EntityIntrospector {
 
     // ------------------------------------------------------------------ helpers
 
-    private static ExecutableElement findMethod(List<ExecutableElement> methods, String name, int arity) {
-        return methods.stream()
-                .filter(m -> m.getKind() == ElementKind.METHOD)
-                .filter(m -> m.getSimpleName().contentEquals(name))
-                .filter(m -> m.getParameters().size() == arity)
-                .filter(m -> m.getModifiers().contains(Modifier.PUBLIC) && !m.getModifiers().contains(Modifier.STATIC))
-                .findFirst()
-                .orElse(null);
+    /**
+     * Public instance methods of {@code type} (inherited ones included), by name, in
+     * {@link Elements#getAllMembers} order: each method name is decoded once per entity instead
+     * of once per looked-up accessor.
+     */
+    private Map<String, List<ExecutableElement>> accessors(TypeElement type) {
+        Map<String, List<ExecutableElement>> byName = new HashMap<>();
+        for (ExecutableElement m : ElementFilter.methodsIn(elements.getAllMembers(type))) {
+            if (m.getKind() == ElementKind.METHOD && m.getModifiers().contains(Modifier.PUBLIC)
+                    && !m.getModifiers().contains(Modifier.STATIC)) {
+                byName.computeIfAbsent(m.getSimpleName().toString(), k -> new ArrayList<>(1)).add(m);
+            }
+        }
+        return byName;
+    }
+
+    private static ExecutableElement findMethod(Map<String, List<ExecutableElement>> methods, String name, int arity) {
+        for (ExecutableElement m : methods.getOrDefault(name, List.of())) {
+            if (m.getParameters().size() == arity) {
+                return m;
+            }
+        }
+        return null;
     }
 
     private static String qualifiedName(AnnotationMirror mirror) {

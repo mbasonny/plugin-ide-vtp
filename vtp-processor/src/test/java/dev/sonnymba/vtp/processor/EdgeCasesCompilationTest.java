@@ -8,12 +8,19 @@ import dev.sonnymba.vtp.tooling.VtpCompiler.Mode;
 import dev.sonnymba.vtp.tooling.VtpCompiler.Source;
 import jakarta.validation.constraints.NotBlank;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.Processor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -264,6 +271,158 @@ class EdgeCasesCompilationTest {
         var result = compile(Mode.GENERATE_ONLY, CLIENTS, "package com.acme; class S { DTOClientNomPremium x; DTOClientPremiumNom y; }");
 
         assertThat(vtpErrors(result)).contains("DTOClientPremiumNom describes the same projection as DTOClientNomPremium");
+    }
+
+    // ------------------------------------------------------------------ syntax tree scan
+
+    @Nested
+    @DisplayName("syntax tree scan: every usage of a projection name is found, and only identifiers count")
+    class Scan {
+
+        @Test
+        @DisplayName("a name used only as a generic type argument")
+        void nameInGenerics() {
+            var result = compile(Mode.GENERATE_ONLY, CLIENTS,
+                    "package com.acme; import java.util.*; class S { Map<String, List<DTOClientNom>> byCity; }");
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.generatedSource("DTOClientNom")).contains("record DTOClientNom(");
+        }
+
+        @Test
+        @DisplayName("a name used only as the type of a local variable")
+        void nameInLocalVariable() {
+            var result = compile(Mode.GENERATE_ONLY, CLIENTS,
+                    "package com.acme; class S { int m() { DTOClientNom local = null; return local == null ? 0 : 1; } }");
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.registry()).extracting(ProjectionRegistry.Entry::name).containsExactly("DTOClientNom");
+        }
+
+        @Test
+        @DisplayName("a name used only in a static call, compiled down to bytecode")
+        void nameInStaticCall() throws Exception {
+            var result = compile(Mode.FULL, CLIENTS,
+                    "package com.acme; public class S { public static Object m(Client c) { return DTOClientNom.of(c); } }");
+
+            ClassLoader l = loader(result);
+            Object client = l.loadClass("com.acme.Client").getConstructor().newInstance();
+            assertThat(l.loadClass("com.acme.S").getMethod("m", client.getClass()).invoke(null, client))
+                    .hasToString("DTOClientNom[nom=null]");
+        }
+
+        @Test
+        @DisplayName("an alias used from a source that never contains 'DTO' is generated from its declaration")
+        void aliasUsedWithoutPrefix() throws Exception {
+            String declaration = """
+                    package com.acme;
+                    @dev.sonnymba.vtp.annotations.VtpAlias(name = "Fiche", target = "DTOClientNomPremium")
+                    public class Config {}
+                    """;
+            String usage = "package com.acme; public class S { public static Fiche m(Client c) { return Fiche.of(c); } }";
+
+            var result = compile(Mode.FULL, CLIENTS, declaration, usage);
+
+            ClassLoader l = loader(result);
+            assertThat(l.loadClass("com.acme.Fiche").isRecord()).isTrue();
+        }
+
+        @Test
+        @DisplayName("a name spelt with unicode escapes in a source without the literal text 'DTO'")
+        void nameWithUnicodeEscapes() {
+            String usage = "package com.acme; class S { \\u0044TOClientNom x; }";
+            assertThat(usage).doesNotContain("DTO");
+
+            var result = compile(Mode.GENERATE_ONLY, CLIENTS, usage);
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.registry()).extracting(ProjectionRegistry.Entry::name).containsExactly("DTOClientNom");
+        }
+
+        @Test
+        @DisplayName("'DTO...' in a comment or a string only: nothing is generated")
+        void prefixOutsideIdentifiers() {
+            var result = compile(Mode.GENERATE_ONLY, CLIENTS,
+                    "package com.acme; class S { /* DTOClientNom */ String s = \"DTOClientPremium\"; }");
+
+            assertThat(result.errors()).isEmpty();
+            assertThat(result.generated()).isEmpty();
+        }
+    }
+
+    // ------------------------------------------------------------------ several rounds
+
+    /** Writes the given sources in the first round, as Lombok, MapStruct or any other processor might. */
+    private static Processor writing(Map<String, String> sources) {
+        return new AbstractProcessor() {
+            private boolean done;
+
+            @Override
+            public Set<String> getSupportedAnnotationTypes() {
+                return Set.of("*");
+            }
+
+            @Override
+            public SourceVersion getSupportedSourceVersion() {
+                return SourceVersion.latestSupported();
+            }
+
+            @Override
+            public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+                if (!done) {
+                    done = true;
+                    sources.forEach((name, content) -> {
+                        try (Writer w = processingEnv.getFiler().createSourceFile(name).openWriter()) {
+                            w.write(content);
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    });
+                }
+                return false;
+            }
+        };
+    }
+
+    @Nested
+    @DisplayName("several processing rounds: per-round caches never hide a projection")
+    class Rounds {
+
+        @Test
+        @DisplayName("a projection named only in a source generated by another processor is generated in the next round")
+        void projectionInAnotherProcessorsOutput() throws Exception {
+            var result = compiler.compile(List.of(Source.of(CLIENTS)), Map.of(), Mode.FULL, List.of(), List.of(writing(Map.of(
+                    "com.acme.Late", "package com.acme; public class Late { public static Object m(Client c) { return DTOClientNom.of(c); } }"))));
+
+            ClassLoader l = loader(result);
+            Object client = l.loadClass("com.acme.Client").getConstructor().newInstance();
+            assertThat(l.loadClass("com.acme.Late").getMethod("m", client.getClass()).invoke(null, client))
+                    .hasToString("DTOClientNom[nom=null]");
+        }
+
+        @Test
+        @DisplayName("an entity generated in round 2 is projected, after round 1 introspected another one")
+        void entityFromALaterRound() {
+            String usage = "package com.acme; class S { DTOClientNom x; }";
+            String entity = """
+                    package com.acme;
+                    @dev.sonnymba.vtp.annotations.VtpEntity
+                    public class Fournisseur {
+                        private String nom;
+                        private Client contact;
+                        public String getNom() { return nom; }
+                        public Client getContact() { return contact; }
+                    }
+                    """;
+            var result = compiler.compile(List.of(Source.of(CLIENTS), Source.of(usage)), Map.of(), Mode.GENERATE_ONLY, List.of(),
+                    List.of(writing(Map.of("com.acme.Fournisseur", entity,
+                            "com.acme.Later", "package com.acme; class Later { DTOFournisseurNomContact__nom y; DTOFournisseurContact z; }"))));
+
+            assertThat(result.registry()).extracting(ProjectionRegistry.Entry::name)
+                    .containsExactly("DTOClientNom", "DTOFournisseurNomContact__nom");
+            // the association is still recognised as an entity: projecting it raw stays an error
+            assertThat(vtpErrors(result)).contains("DTOFournisseurContact");
+        }
     }
 
     // ------------------------------------------------------------------ Lombok

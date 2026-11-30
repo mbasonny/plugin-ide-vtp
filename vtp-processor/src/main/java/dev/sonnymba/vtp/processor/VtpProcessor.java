@@ -5,7 +5,7 @@ import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.TreePath;
-import com.sun.source.util.TreePathScanner;
+import com.sun.source.util.TreeScanner;
 import com.sun.source.util.Trees;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,6 +13,8 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -32,6 +34,7 @@ import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Name;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeKind;
@@ -88,6 +91,22 @@ public class VtpProcessor extends AbstractProcessor {
     private final Set<String> handled = new LinkedHashSet<>();
     /** Simple names of hand-written types seen in the compilation. */
     private final Set<String> declaredTypes = new LinkedHashSet<>();
+    /** Qualified names of the values of {@link #entities}, for constant-time entity checks. */
+    private final Set<String> entityTypes = new HashSet<>();
+    /** Models introspected in the current round, by qualified name. */
+    private final Map<String, EntityModel> models = new HashMap<>();
+    private EntityIntrospector introspector;
+    private List<String> entityNames;
+    /** {@link #fromDependency} results: the class path does not change during a compilation. */
+    private final Map<String, Boolean> fromDependency = new HashMap<>();
+    /** Qualified names of the records written by this processor: their sources are never scanned. */
+    private final Set<String> generated = new HashSet<>();
+    /**
+     * Candidate check per distinct identifier. javac interns names, so identity lookups avoid
+     * decoding every identifier of every compilation unit.
+     */
+    private final Map<Name, String> candidateNames = new IdentityHashMap<>();
+    private static final String NOT_A_CANDIDATE = "";
 
     private record Location(Tree tree, CompilationUnitTree unit, Element element) {
     }
@@ -129,6 +148,7 @@ public class VtpProcessor extends AbstractProcessor {
         mergeNulls = Boolean.parseBoolean(options.getOrDefault(OPT_MERGE_NULLS, "false"));
         duplicatesAreErrors = !"warn".equalsIgnoreCase(options.getOrDefault(OPT_DUPLICATES, "error"));
         entityPackages = List.copyOf(SecurityPolicy.csv(options.get(OPT_ENTITY_PACKAGES)));
+        introspector = new EntityIntrospector(env.getElementUtils(), env.getTypeUtils(), policy, this::isEntity);
     }
 
     @Override
@@ -137,8 +157,14 @@ public class VtpProcessor extends AbstractProcessor {
             writeIndex();
             return false;
         }
+        models.clear(); // elements are re-entered each round: never reuse a model across rounds
+        List<Element> roots = new ArrayList<>();
         List<TypeElement> types = new ArrayList<>();
         for (Element root : round.getRootElements()) {
+            if (root instanceof TypeElement type && generated.contains(type.getQualifiedName().toString())) {
+                continue; // a record this processor wrote: nothing to collect or scan in it
+            }
+            roots.add(root);
             collectTypes(root, types);
         }
         List<Alias> aliases = new ArrayList<>();
@@ -152,7 +178,7 @@ public class VtpProcessor extends AbstractProcessor {
         for (Alias alias : aliases) {
             processAlias(alias);
         }
-        Map<String, Location> candidates = scan(round, types);
+        Map<String, Location> candidates = scan(roots, types);
         for (Map.Entry<String, Location> candidate : candidates.entrySet()) {
             processCandidate(candidate.getKey(), candidate.getValue());
         }
@@ -171,10 +197,33 @@ public class VtpProcessor extends AbstractProcessor {
     private void registerEntity(TypeElement type) {
         String simple = type.getSimpleName().toString();
         String qualified = type.getQualifiedName().toString();
-        String existing = entities.putIfAbsent(simple, qualified);
+        String existing = addEntity(simple, qualified);
         if (existing != null && !existing.equals(qualified)) {
             error("Ambiguous @VtpEntity name '" + simple + "': " + existing + " and " + qualified, type, null);
         }
+    }
+
+    /**
+     * Registers an entity unless its simple name is taken.
+     *
+     * @return the qualified name already registered under {@code simple}, or {@code null}
+     */
+    private String addEntity(String simple, String qualified) {
+        String existing = entities.putIfAbsent(simple, qualified);
+        if (existing == null) {
+            entityTypes.add(qualified);
+            entityNames = null;
+            models.clear(); // associations to the new entity must be re-classified
+        }
+        return existing;
+    }
+
+    /** Entity simple names in {@link ProjectionName#parse} order, recomputed only when an entity is added. */
+    private List<String> entityNames() {
+        if (entityNames == null) {
+            entityNames = ProjectionName.byParsingOrder(entities.keySet());
+        }
+        return entityNames;
     }
 
     // ------------------------------------------------------------------ aliases
@@ -216,7 +265,7 @@ public class VtpProcessor extends AbstractProcessor {
             error("@VtpAlias name '" + alias.name() + "' is not a valid Java identifier", alias.element(), alias.mirror());
             return;
         }
-        ProjectionName.Parsed parsed = ProjectionName.parse(alias.target(), entities.keySet());
+        ProjectionName.Parsed parsed = ProjectionName.parseOrdered(alias.target(), entityNames());
         switch (parsed) {
             case ProjectionName.Parsed.Ok ok -> generate(alias.name(), ok, true, null, alias, alias.nested());
             case ProjectionName.Parsed.NoFields nf ->
@@ -231,24 +280,25 @@ public class VtpProcessor extends AbstractProcessor {
 
     // ------------------------------------------------------------------ AST scanning
 
-    private Map<String, Location> scan(RoundEnvironment round, List<TypeElement> types) {
+    private Map<String, Location> scan(List<? extends Element> roots, List<TypeElement> types) {
         Map<String, Location> found = new LinkedHashMap<>();
         if (trees != null) {
             Set<CompilationUnitTree> units = Collections.newSetFromMap(new IdentityHashMap<>());
-            for (Element root : round.getRootElements()) {
+            for (Element root : roots) {
                 TreePath path = trees.getPath(root);
                 if (path == null || !units.add(path.getCompilationUnit())) {
                     continue;
                 }
                 CompilationUnitTree unit = path.getCompilationUnit();
-                new TreePathScanner<Void, Void>() {
+                new TreeScanner<Void, Void>() {
                     @Override
                     public Void visitIdentifier(IdentifierTree node, Void unused) {
-                        String name = node.getName().toString();
-                        if (ProjectionName.isCandidate(name)) {
-                            found.putIfAbsent(name, new Location(node, unit, root));
+                        Name name = node.getName();
+                        String candidate = candidateNames.computeIfAbsent(name, VtpProcessor::candidate);
+                        if (!candidate.isEmpty()) {
+                            found.putIfAbsent(candidate, new Location(node, unit, root));
                         }
-                        return super.visitIdentifier(node, unused);
+                        return null;
                     }
                 }.scan(unit, null);
             }
@@ -277,6 +327,12 @@ public class VtpProcessor extends AbstractProcessor {
         return found;
     }
 
+    /** The identifier as a candidate projection name, or {@link #NOT_A_CANDIDATE}. Called once per distinct name. */
+    private static String candidate(Name name) {
+        String text = name.toString();
+        return ProjectionName.isCandidate(text) ? text : NOT_A_CANDIDATE;
+    }
+
     /** @return {@code true} when the candidate was handled (generated, rejected or reported). */
     private boolean processCandidate(String name, Location location) {
         if (handled.contains(name) || registry.contains(name)) {
@@ -291,7 +347,7 @@ public class VtpProcessor extends AbstractProcessor {
             return true;
         }
         lookupEntitiesOnClasspath(name);
-        ProjectionName.Parsed parsed = ProjectionName.parse(name, entities.keySet());
+        ProjectionName.Parsed parsed = ProjectionName.parseOrdered(name, entityNames());
         switch (parsed) {
             case ProjectionName.Parsed.Ok ok -> {
                 handled.add(name);
@@ -315,8 +371,7 @@ public class VtpProcessor extends AbstractProcessor {
 
     private void lookupEntitiesOnClasspath(String name) {
         for (String pkg : entityPackages) {
-            ProjectionName.Parsed parsed = ProjectionName.parse(name, Set.of());
-            if (parsed instanceof ProjectionName.Parsed.NotACandidate) {
+            if (!ProjectionName.isCandidate(name)) {
                 return;
             }
             String rest = name.substring(ProjectionName.PREFIX.length());
@@ -327,7 +382,7 @@ public class VtpProcessor extends AbstractProcessor {
                 String simple = rest.substring(0, end);
                 TypeElement type = processingEnv.getElementUtils().getTypeElement(pkg + "." + simple);
                 if (type != null && type.getKind() == ElementKind.CLASS) {
-                    entities.putIfAbsent(simple, type.getQualifiedName().toString());
+                    addEntity(simple, type.getQualifiedName().toString());
                     return;
                 }
             }
@@ -351,16 +406,21 @@ public class VtpProcessor extends AbstractProcessor {
     // ------------------------------------------------------------------ generation
 
     private boolean isEntity(TypeElement type) {
-        return EntityIntrospector.hasAnnotation(type, ENTITY) || entities.containsValue(type.getQualifiedName().toString());
+        return EntityIntrospector.hasAnnotation(type, ENTITY) || entityTypes.contains(type.getQualifiedName().toString());
     }
 
-    private EntityIntrospector introspector() {
-        return new EntityIntrospector(processingEnv.getElementUtils(), processingEnv.getTypeUtils(), policy, this::isEntity);
+    /** Entity or value-type model, introspected once per round whatever the number of projections. */
+    private EntityModel model(TypeElement type) {
+        return models.computeIfAbsent(type.getQualifiedName().toString(), name -> introspector.introspect(type));
     }
 
     private Optional<EntityModel> model(String qualifiedName) {
+        EntityModel cached = models.get(qualifiedName);
+        if (cached != null) {
+            return Optional.of(cached);
+        }
         TypeElement type = processingEnv.getElementUtils().getTypeElement(qualifiedName);
-        return type == null ? Optional.empty() : Optional.of(introspector().introspect(type));
+        return type == null ? Optional.empty() : Optional.of(model(type));
     }
 
     /**
@@ -383,7 +443,7 @@ public class VtpProcessor extends AbstractProcessor {
                     + "@VtpAlias(name = \"...\", target = \"...\") instead", location, alias);
             return null;
         }
-        EntityModel model = introspector().introspect(entityType);
+        EntityModel model = model(entityType);
         String qualified = model.packageName().isEmpty() ? recordName : model.packageName() + "." + recordName;
         Optional<ProjectionRegistry.Entry> known = registry.find(recordName);
         if (known.isPresent()) {
@@ -435,6 +495,7 @@ public class VtpProcessor extends AbstractProcessor {
         String source = RecordGenerator.generate(recordName, parsed, resolution, mergeNulls);
         try {
             JavaFileObject file = processingEnv.getFiler().createSourceFile(qualified, entityType);
+            generated.add(qualified);
             try (Writer writer = file.openWriter()) {
                 writer.write(source);
             }
@@ -462,7 +523,7 @@ public class VtpProcessor extends AbstractProcessor {
             return null;
         }
         String target = property.get().target();
-        entities.putIfAbsent(target.substring(target.lastIndexOf('.') + 1), target);
+        addEntity(target.substring(target.lastIndexOf('.') + 1), target);
         if (handled.contains(ref) && registry.find(ref).filter(ProjectionRegistry.Entry::alias).isPresent()
                 || !ProjectionName.isCandidate(ref)) {
             report(Diagnostic.Kind.ERROR, recordName + ": nested projection '" + ref + "' must be a canonical DTO name such as DTO"
@@ -470,7 +531,7 @@ public class VtpProcessor extends AbstractProcessor {
                     location, alias);
             return null;
         }
-        ProjectionName.Parsed parsed = ProjectionName.parse(ref, entities.keySet());
+        ProjectionName.Parsed parsed = ProjectionName.parseOrdered(ref, entityNames());
         if (!(parsed instanceof ProjectionName.Parsed.Ok ok)) {
             report(Diagnostic.Kind.ERROR, recordName + ": nested projection '" + ref + "' is not a valid projection of "
                     + target.substring(target.lastIndexOf('.') + 1), location, alias);
@@ -500,6 +561,10 @@ public class VtpProcessor extends AbstractProcessor {
      * class file is still on the classpath, see JDK-8337745 and bench/README.md.)</p>
      */
     private boolean fromDependency(String qualified) {
+        return fromDependency.computeIfAbsent(qualified, this::lookUpDependency);
+    }
+
+    private boolean lookUpDependency(String qualified) {
         int dot = qualified.lastIndexOf('.');
         String pkg = dot < 0 ? "" : qualified.substring(0, dot);
         String file = qualified.substring(dot + 1) + ".class";

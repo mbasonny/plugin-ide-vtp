@@ -49,8 +49,29 @@ public final class ProjectionName {
         }
     }
 
+    /** Same result as matching {@link #CANDIDATE}, without a regular expression (called for many identifiers). */
     public static boolean isCandidate(String identifier) {
-        return identifier != null && CANDIDATE.matcher(identifier).matches();
+        if (identifier == null || identifier.length() <= PREFIX.length() || !identifier.startsWith(PREFIX)) {
+            return false;
+        }
+        int first = identifier.codePointAt(PREFIX.length());
+        if (Character.getType(first) != Character.UPPERCASE_LETTER) {
+            return false;
+        }
+        for (int i = PREFIX.length() + Character.charCount(first); i < identifier.length(); ) {
+            int c = identifier.codePointAt(i);
+            if (c != '_' && !Character.isLetter(c) && !isNumber(c)) {
+                return false;
+            }
+            i += Character.charCount(c);
+        }
+        return true;
+    }
+
+    /** {@code \p{N}}: decimal digits, letter numbers and other numbers. */
+    private static boolean isNumber(int c) {
+        int type = Character.getType(c);
+        return type == Character.DECIMAL_DIGIT_NUMBER || type == Character.LETTER_NUMBER || type == Character.OTHER_NUMBER;
     }
 
     /**
@@ -58,12 +79,22 @@ public final class ProjectionName {
      * entity name wins, so {@code LigneCommande} is preferred to {@code Ligne}.
      */
     public static Parsed parse(String typeName, Collection<String> entityNames) {
+        return parseOrdered(typeName, byParsingOrder(entityNames));
+    }
+
+    /** Entity names longest first (then alphabetically): the order in which {@link #parse} tries them. */
+    static List<String> byParsingOrder(Collection<String> entityNames) {
+        List<String> sorted = new ArrayList<>(entityNames);
+        sorted.sort(Comparator.comparingInt(String::length).reversed().thenComparing(Comparator.naturalOrder()));
+        return sorted;
+    }
+
+    /** {@link #parse} with entity names already in {@link #byParsingOrder} order. */
+    static Parsed parseOrdered(String typeName, List<String> sorted) {
         if (!isCandidate(typeName)) {
             return new Parsed.NotACandidate(typeName);
         }
         String rest = typeName.substring(PREFIX.length());
-        List<String> sorted = new ArrayList<>(entityNames);
-        sorted.sort(Comparator.comparingInt(String::length).reversed().thenComparing(Comparator.naturalOrder()));
         for (String entity : sorted) {
             if (!rest.startsWith(entity)) {
                 continue;

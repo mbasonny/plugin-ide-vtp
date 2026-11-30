@@ -15,8 +15,10 @@ public final class RecordGenerator {
 
     /** {@code java.lang.String} becomes {@code String}; other packages stay fully qualified. */
     static String simplify(String type) {
-        return type.replaceAll("\\bjava\\.lang\\.(?=[A-Z])", "");
+        return type.indexOf("java.lang.") < 0 ? type : JAVA_LANG.matcher(type).replaceAll("");
     }
+
+    private static final java.util.regex.Pattern JAVA_LANG = java.util.regex.Pattern.compile("\\bjava\\.lang\\.(?=[A-Z])");
 
     /**
      * @param recordName  simple name of the generated record (canonical name or alias)

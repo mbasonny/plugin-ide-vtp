@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ProjectionNameTest {
 
@@ -101,5 +102,14 @@ class ProjectionNameTest {
 
         assertThat(parsed.entityName()).isEqualTo("ClientPremium");
         assertThat(parsed.properties()).containsExactly("nom");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DTO", "DTOx", "DTO_Nom", "DTO1Nom", "DTOClient", "DTOClientNom", "DTOClient$Nom", "DTOClient-Nom",
+            "DTOÉlève", "DTOǅx", "DTOClientⅣ", "DTOClient½", "DTOClient٣", "DTOClient𝐀", "DTO𝐀Nom", "xDTOClient", "dtoClient",
+            "DTOClient Nom", "DTOClientNom_", "DTOClient__nom", "DTOClient\u0000"})
+    @DisplayName("isCandidate() agrees with the CANDIDATE pattern, supplementary characters included")
+    void isCandidateMatchesThePattern(String identifier) {
+        assertThat(ProjectionName.isCandidate(identifier)).isEqualTo(ProjectionName.CANDIDATE.matcher(identifier).matches());
     }
 }
