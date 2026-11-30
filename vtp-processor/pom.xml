@@ -34,6 +34,13 @@
             <artifactId>jakarta.validation-api</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Lombok runs as a second annotation processor in the processor-ordering tests -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <version>1.18.38</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
