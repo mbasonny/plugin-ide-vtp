@@ -14,7 +14,7 @@
     <description>Framework-free domain using Virtual Type Projections declared by name.</description>
 
     <dependencies>
-        <!-- SOURCE-retention annotations only: nothing at runtime -->
+        <!-- compile-time markers (CLASS retention): never loaded at runtime, hence "provided" -->
         <dependency>
             <groupId>dev.sonnymba.vtp</groupId>
             <artifactId>vtp-annotations</artifactId>
