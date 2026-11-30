@@ -208,7 +208,7 @@ erreurs VTP apparaissent sur l'identifiant à chaque build incrémental.
 ./mvnw -pl vtp-processor test # processeur seul
 ```
 
-- `vtp-processor` (104 tests) : tests unitaires (parseur, politique de sécurité, registre, générateur) et tests
+- `vtp-processor` (133 tests) : tests unitaires (parseur, politique de sécurité, registre, générateur) et tests
   **de bout en bout** qui compilent du code avec le vrai javac en mémoire puis exécutent le bytecode généré :
   relations, cas limites (héritage générique, records, `Optional`, accents, Lombok avant/après VTP, entités
   d'un autre module).
@@ -223,17 +223,33 @@ erreurs VTP apparaissent sur l'identifiant à chaque build incrémental.
 Mesuré sur cette machine (8 CPU, 15 Gio, partagée avec d'autres builds), javac 21 en JVM froide ; méthode,
 scripts et réserves dans [bench/README.md](bench/README.md). Base synthétique : 50 entités, 200 projections.
 
-| Mesure (médiane de 7 builds, min entre parenthèses) | VTP | Mêmes records écrits à la main | MapStruct 1.6.3 |
-|---|---|---|---|
-| Build complet : temps réel | 4,56 s (4,13) | 3,80 s (3,33) | 5,77 s (5,51) |
-| Build complet : CPU user+sys | 17,4 s | 14,4 s | 22,4 s |
-| Build complet : RSS max de javac | 184 Mio | 164 Mio | 198 Mio |
-| Un champ ajouté à une entité, module entier recompilé (Maven ; Gradle pour VTP) | 4,78 s | 3,46 s | 6,13 s |
-| Un champ ajouté, seuls les fichiers concernés recompilés | 1,00 s | 1,01 s | 1,76 s |
+Mesures refaites le 29/11/2026 avant et après l'optimisation du processeur, avec le même script : 3 séries de
+7 builds par version, en alternance, machine chargée (charge moyenne 4 à 7). Médiane des 3 séries ; l'écart avec
+les records écrits à la main est calculé dans chaque série (variantes entrelacées), puis on en prend la médiane.
 
-- **Coût du processeur** : environ +0,8 s de temps réel et +3 s de CPU pour 200 projections (+20 %), soit
-  environ 15 ms de CPU par projection. Un second passage, sous une charge plus forte, donne le même écart de CPU
-  (+3,2 s). MapStruct coûte plus cher que VTP sur cette base, tout en générant moins (pas de `toEntity`/`merge`).
+| Build complet (médianes) | VTP avant | VTP après | Mêmes records écrits à la main | « Replay » (plancher) | MapStruct 1.6.3 |
+|---|---|---|---|---|---|
+| Temps réel | 5,74 s | 4,81 s | 4,26 s / 4,15 s | 5,16 s / 4,80 s | 6,44 s / 6,08 s |
+| CPU user+sys | 22,0 s | 18,3 s | 16,8 s / 16,8 s | 20,0 s / 17,1 s | 25,6 s / 24,5 s |
+| RSS max de javac | 186 Mio | 183 Mio | 164 Mio / 167 Mio | 179 Mio / 181 Mio | 198 Mio / 199 Mio |
+| **Écart VTP − main** (réel / CPU) | **+1,39 s / +5,2 s (+29 %)** | **+1,08 s / +3,3 s (+23 %)** | | | |
+
+(Deux valeurs : séries « avant » / séries « après ». « Replay » est un processeur qui se contente de réécrire les
+200 records générés par VTP, sans rien analyser : le coût minimal de tout processeur qui génère ces fichiers.)
+
+- **Coût du processeur** : l'optimisation (modèles d'entités introspectés une fois par round au lieu d'une fois
+  par projection, accesseurs indexés par nom, noms candidats testés une fois par `Name` javac sans regex,
+  recherches sur le classpath mises en cache, records générés non re-parcourus) réduit d'environ un tiers le
+  travail propre du processeur : 1 095 → 743 ms de CPU du thread principal en JVM froide (−32 %), 285 → 256 ms
+  à chaud (`bench/proctime`). De bout en bout, l'écart avec les records écrits à la main passe de +29 % à +23 % de
+  CPU, mais les écarts par série (+1,5 à +6,4 s) varient plus que le gain. **L'objectif de moins de 5 % n'est pas
+  atteint**, et la division par deux de l'écart n'est pas démontrée à ce niveau de bruit. La raison : le
+  processeur « replay » coûte déjà l'essentiel de l'écart, car javac fait un second round de traitement (toutes
+  les unités de compilation sont ré-entrées) et analyse les nouveaux fichiers. Cette part est inhérente à toute
+  génération de code ; VTP lui-même ne représente plus qu'environ 1,6 s de CPU au-dessus de ce plancher (2,4 s
+  avant). MapStruct reste plus cher que VTP sur cette base, tout en générant moins (pas de `toEntity`/`merge`).
+  Premières mesures publiées (machine moins chargée) : 4,56 s / 17,4 s de CPU pour VTP contre 3,80 s / 14,4 s à
+  la main (+0,8 s, +3 s de CPU). Détails : [bench/README.md](bench/README.md).
 - **Incrémental** : Maven recompile le module entier dans tous les cas. Sous Gradle, VTP force la recompilation
   du module (≈ 4,8 s ici), alors que du code écrit à la main n'en recompilerait qu'une partie (≈ 1 s).
 - **Exécution** : le bytecode de `of()` généré est **identique** instruction par instruction (19 instructions,
@@ -244,9 +260,9 @@ scripts et réserves dans [bench/README.md](bench/README.md). Base synthétique 
   sur le classpath, `VtpEntity` et `VtpProcessor` sont introuvables et les records fonctionnent. MapStruct, lui,
   a besoin de son jar à l'exécution (`Mappers.getMapper`).
 - **Code à écrire** (`vtp-sample`) : 7 fichiers et 187 lignes de code avec VTP, contre 16 fichiers et 615 lignes
-  pour l'équivalent écrit à la main (les 9 records générés font 428 lignes). Le processeur fait 1 477 lignes
+  pour l'équivalent écrit à la main (les 9 records générés font 428 lignes). Le processeur fait 1 558 lignes
   (11 fichiers, 966 avant le support des relations), avec une complexité cyclomatique moyenne d'environ 3,5 par
-  méthode (21 au maximum) ; jar de 89 Kio, utilisé à la compilation seulement.
+  méthode (21 au maximum) ; jar de 91 Kio, utilisé à la compilation seulement.
 
 ### Limites connues
 
@@ -413,7 +429,7 @@ No account needed: direct access. The fictional catalogue is seeded in memory at
 
 ### Tests
 
-`./mvnw verify` runs everything: `vtp-processor` (104 tests: unit tests and end-to-end tests compiling code with
+`./mvnw verify` runs everything: `vtp-processor` (133 tests: unit tests and end-to-end tests compiling code with
 the real javac in memory and executing the generated bytecode, including relations and edge cases such as Lombok
 before/after VTP and entities from another module), `vtp-sample` (15 tests, a real Maven build) and
 `vtp-showcase` (36 tests: web layer, service, repository, playground, Jackson `@JsonTest`, full context).
@@ -423,17 +439,32 @@ before/after VTP and entities from another module), `vtp-sample` (15 tests, a re
 Measured on this machine (8 CPUs, 15 GiB, shared with other builds), cold-JVM javac 21; method, scripts and
 caveats in [bench/README.md](bench/README.md). Synthetic code base: 50 entities, 200 projections.
 
-| Measure (median of 7 builds, min in brackets) | VTP | Same records written by hand | MapStruct 1.6.3 |
-|---|---|---|---|
-| Full build: wall time | 4.56 s (4.13) | 3.80 s (3.33) | 5.77 s (5.51) |
-| Full build: user+sys CPU | 17.4 s | 14.4 s | 22.4 s |
-| Full build: javac peak RSS | 184 MiB | 164 MiB | 198 MiB |
-| One field added to an entity, whole module recompiled (Maven; Gradle for VTP) | 4.78 s | 3.46 s | 6.13 s |
-| One field added, only the affected files recompiled | 1.00 s | 1.01 s | 1.76 s |
+Measured again on 2026-11-29 before and after the processor optimisation, with the same script: 3 series of
+7 builds per version, alternated, loaded machine (load average 4 to 7). Median of the 3 series; the gap with
+hand-written records is computed inside each series (variants interleaved), then its median is taken.
 
-- **Processor cost**: about +0.8 s wall and +3 s CPU for 200 projections (+20%), roughly 15 ms of CPU per
-  projection. A second run under heavier load shows the same CPU gap (+3.2 s). MapStruct costs more than VTP on
-  this code base while generating less (no `toEntity`/`merge`).
+| Full build (medians) | VTP before | VTP after | Same records written by hand | "Replay" (floor) | MapStruct 1.6.3 |
+|---|---|---|---|---|---|
+| Wall time | 5.74 s | 4.81 s | 4.26 s / 4.15 s | 5.16 s / 4.80 s | 6.44 s / 6.08 s |
+| user+sys CPU | 22.0 s | 18.3 s | 16.8 s / 16.8 s | 20.0 s / 17.1 s | 25.6 s / 24.5 s |
+| javac peak RSS | 186 MiB | 183 MiB | 164 MiB / 167 MiB | 179 MiB / 181 MiB | 198 MiB / 199 MiB |
+| **VTP - hand-written gap** (wall / CPU) | **+1.39 s / +5.2 s (+29%)** | **+1.08 s / +3.3 s (+23%)** | | | |
+
+(Two values: "before" series / "after" series. "Replay" is a processor that only writes back the 200 records VTP
+generated, without analysing anything: the minimum cost of any processor generating these files.)
+
+- **Processor cost**: the optimisation (entity models introspected once per round instead of once per
+  projection, accessors indexed by name, candidate names checked once per javac `Name` without a regex,
+  classpath lookups cached, generated records not scanned again) cuts the processor's own work by about a
+  third: 1,095 -> 743 ms of main-thread CPU in a cold JVM (-32%), 285 -> 256 ms warm (`bench/proctime`). End to
+  end, the CPU gap with hand-written records goes from +29% to +23%, but the per-series gaps (+1.5 to +6.4 s)
+  vary more than the gain. **The < 5% target is not reached**, and halving the gap is not demonstrated at this
+  noise level. The reason: the "replay" processor already costs most of the gap, because javac then runs a
+  second processing round (every compilation unit is entered again) and parses the new files. That part comes
+  with any code generation; VTP itself now adds about 1.6 s of CPU above that floor (2.4 s before). MapStruct
+  still costs more than VTP on this code base while generating less (no `toEntity`/`merge`). First published
+  figures (less loaded machine): 4.56 s / 17.4 s CPU for VTP against 3.80 s / 14.4 s by hand (+0.8 s, +3 s CPU).
+  Details in [bench/README.md](bench/README.md).
 - **Incremental**: Maven recompiles the whole module in every case. Under Gradle, VTP forces a module
   recompilation (about 4.8 s here), where hand-written code would recompile only part of it (about 1 s).
 - **Runtime**: the generated `of()` bytecode is **identical**, instruction for instruction, to the hand-written
@@ -444,8 +475,8 @@ caveats in [bench/README.md](bench/README.md). Synthetic code base: 50 entities,
   classpath, `VtpEntity` and `VtpProcessor` cannot be loaded and the records work. MapStruct needs its jar at
   runtime (`Mappers.getMapper`).
 - **Code to write** (`vtp-sample`): 7 files and 187 code lines with VTP, against 16 files and 615 lines for the
-  hand-written equivalent (the 9 generated records are 428 lines). The processor is 1,477 lines (11 files, 966
-  before relation support), with a mean cyclomatic complexity of about 3.5 per method (21 at most); its 89 KiB
+  hand-written equivalent (the 9 generated records are 428 lines). The processor is 1,558 lines (11 files, 966
+  before relation support), with a mean cyclomatic complexity of about 3.5 per method (21 at most); its 91 KiB
   jar is used at compile time only.
 
 ### Known limitations
