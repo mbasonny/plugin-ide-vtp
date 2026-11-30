@@ -95,7 +95,7 @@ plugin-ide-vtp/
 **Avec Docker Compose (tout-en-un)**
 
 ```bash
-git clone https://github.com/<votre-compte>/plugin-ide-vtp.git
+git clone https://github.com/mbasonny/plugin-ide-vtp.git
 cd plugin-ide-vtp
 docker compose up --build        # sans plugin buildx : COMPOSE_BAKE=false docker compose up --build
 ```
