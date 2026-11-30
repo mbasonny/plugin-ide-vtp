@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -66,5 +67,39 @@ class ProjectionNameTest {
         assertThat(name).isEqualTo("DTOProduitPrix_achatNom");
         assertThat(((ProjectionName.Parsed.Ok) ProjectionName.parse(name, Set.of("Produit"))).properties())
                 .containsExactly("prixAchat", "nom");
+    }
+
+    @Test
+    void doubleUnderscoreIsANavigationPath() {
+        var parsed = (ProjectionName.Parsed.Ok) ProjectionName.parse("DTOCommandeNumeroClient__nomClient__adresse__ville", Set.of("Commande"));
+
+        assertThat(parsed.segments()).containsExactly("Numero", "Client__nom", "Client__adresse__ville");
+        assertThat(parsed.properties()).containsExactly("numero", "clientNom", "clientAdresseVille");
+        assertThat(ProjectionName.path("Client__adresse__ville")).containsExactly("client", "adresse", "ville");
+        assertThat(ProjectionName.path("Client__date_naissance")).containsExactly("client", "dateNaissance");
+        assertThat(ProjectionName.path("Prix_achat")).containsExactly("prixAchat");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Client___nom", "Client__", "Client__nom_"})
+    void malformedPathsAreEmpty(String segment) {
+        assertThat(ProjectionName.path(segment)).isEmpty();
+    }
+
+    @Test
+    void acceptsNonAsciiIdentifiers() {
+        assertThat(ProjectionName.isCandidate("DTOÉlèvePrénomÂge")).isTrue();
+        var parsed = (ProjectionName.Parsed.Ok) ProjectionName.parse("DTOÉlèvePrénomÂge", Set.of("Élève"));
+
+        assertThat(parsed.properties()).containsExactly("prénom", "âge");
+    }
+
+    @Test
+    @DisplayName("entity names that are prefixes of others: the longest wins, even if the shorter has a matching field")
+    void entityPrefixAmbiguity() {
+        var parsed = (ProjectionName.Parsed.Ok) ProjectionName.parse("DTOClientPremiumNom", Set.of("Client", "ClientPremium"));
+
+        assertThat(parsed.entityName()).isEqualTo("ClientPremium");
+        assertThat(parsed.properties()).containsExactly("nom");
     }
 }

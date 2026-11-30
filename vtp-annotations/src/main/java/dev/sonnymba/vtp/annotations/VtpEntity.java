@@ -21,10 +21,12 @@ import java.lang.annotation.Target;
  * DTOProduitNomPrix_achat lire(Long id) { return DTOProduitNomPrix_achat.of(repo.get(id)); }
  * }</pre>
  *
- * <p>Retention is {@link RetentionPolicy#SOURCE}: there is no runtime dependency.</p>
+ * <p>Retention is {@link RetentionPolicy#CLASS}: the marker is kept in the entity's class file
+ * so that a module compiled against a jar of entities still recognises them (associations,
+ * {@code -Avtp.entityPackages}), but the JVM never loads it: there is no runtime dependency.</p>
  */
 @Documented
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Target(ElementType.TYPE)
 public @interface VtpEntity {
 }

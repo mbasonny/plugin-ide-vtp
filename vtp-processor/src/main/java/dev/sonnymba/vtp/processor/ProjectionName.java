@@ -20,8 +20,11 @@ public final class ProjectionName {
     /** Prefix every virtual projection starts with. */
     public static final String PREFIX = "DTO";
 
-    /** Identifiers that may denote a virtual projection. */
-    public static final Pattern CANDIDATE = Pattern.compile("DTO[A-Z][A-Za-z0-9_]*");
+    /** Separator of a navigation path through an association: {@code Client__nom}. */
+    public static final String PATH = "__";
+
+    /** Identifiers that may denote a virtual projection (Unicode letters allowed: {@code DTOClientPrénom}). */
+    public static final Pattern CANDIDATE = Pattern.compile("DTO\\p{Lu}[\\p{L}\\p{N}_]*");
 
     private ProjectionName() {
     }
@@ -99,6 +102,23 @@ public final class ProjectionName {
             result.add(current.toString());
         }
         return result;
+    }
+
+    /**
+     * Navigation path of a segment: {@code Client__adresse__ville} becomes
+     * {@code [client, adresse, ville]}, {@code Prix_achat} becomes {@code [prixAchat]}.
+     * Returns an empty list when a step is empty or starts/ends with an underscore
+     * ({@code Client___nom}, {@code Client__}).
+     */
+    public static List<String> path(String segment) {
+        List<String> steps = new ArrayList<>();
+        for (String step : segment.split(PATH, -1)) {
+            if (step.isEmpty() || step.startsWith("_") || step.endsWith("_")) {
+                return List.of();
+            }
+            steps.add(toPropertyName(step));
+        }
+        return steps;
     }
 
     /** {@code Prix_achat} becomes {@code prixAchat}; {@code Nom} becomes {@code nom}. */

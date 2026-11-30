@@ -1,7 +1,6 @@
 package dev.sonnymba.vtp.processor;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Renders the Java source of a virtual projection record with its transfer methods:
@@ -26,13 +25,13 @@ public final class RecordGenerator {
      */
     public static String generate(String recordName, ProjectionName.Parsed.Ok parsed, ProjectionResolver.Resolution resolution, boolean mergeNulls) {
         EntityModel entity = resolution.entity();
-        List<EntityProperty> props = resolution.properties();
+        List<ProjectionResolver.Component> props = resolution.components();
         String e = entity.simpleName();
         StringBuilder src = new StringBuilder();
         if (!entity.packageName().isEmpty()) {
             src.append("package ").append(entity.packageName()).append(";\n\n");
         }
-        String fields = props.stream().map(EntityProperty::name).collect(Collectors.joining(", "));
+        String fields = String.join(", ", resolution.descriptors());
         src.append("/**\n")
                 .append(" * Virtual Type Projection of {@link ").append(e).append("}: ").append(fields).append(".\n")
                 .append(" * <p>Generated at compile time from the name {@code ").append(parsed.typeName()).append("}. Do not edit.</p>\n")
@@ -41,12 +40,14 @@ public final class RecordGenerator {
                 .append("\", comments = \"").append(parsed.typeName()).append("\")\n");
         src.append("public record ").append(recordName).append("(");
         for (int i = 0; i < props.size(); i++) {
-            EntityProperty p = props.get(i);
+            ProjectionResolver.Component c = props.get(i);
             src.append(i == 0 ? "\n        " : ",\n        ");
-            for (String c : p.constraints()) {
-                src.append(c).append(' ');
+            if (c.kind() == ProjectionResolver.Component.Kind.SIMPLE) {
+                for (String constraint : c.property().constraints()) {
+                    src.append(constraint).append(' ');
+                }
             }
-            src.append(simplify(p.type())).append(' ').append(p.name());
+            src.append(simplify(c.type())).append(' ').append(c.name());
         }
         src.append(") {\n\n");
 
@@ -54,9 +55,11 @@ public final class RecordGenerator {
         src.append("    /** Extraction (factory): copies the projected fields of {@code source}; {@code null} gives {@code null}. */\n")
                 .append("    public static ").append(recordName).append(" of(").append(e).append(" source) {\n")
                 .append("        if (source == null) {\n            return null;\n        }\n")
-                .append("        return new ").append(recordName).append("(")
-                .append(props.stream().map(p -> "source." + p.getter() + "()").collect(Collectors.joining(", ")))
-                .append(");\n    }\n\n");
+                .append("        return new ").append(recordName).append("(");
+        for (int i = 0; i < props.size(); i++) {
+            src.append(i == 0 ? "\n                " : ",\n                ").append(read(props.get(i)));
+        }
+        src.append(");\n    }\n\n");
 
         // of(Optional)
         src.append("    /** Extraction from a repository lookup. */\n")
@@ -65,7 +68,7 @@ public final class RecordGenerator {
                 .append("    }\n\n");
 
         // ofAll()
-        src.append("    /** Extraction of a collection, preserving iteration order. */\n")
+        src.append("    /** Extraction of a collection, preserving iteration order; {@code null} gives an empty list. */\n")
                 .append("    public static java.util.List<").append(recordName).append("> ofAll(java.lang.Iterable<? extends ").append(e).append("> sources) {\n")
                 .append("        java.util.List<").append(recordName).append("> out = new java.util.ArrayList<>();\n")
                 .append("        if (sources != null) {\n")
@@ -74,44 +77,68 @@ public final class RecordGenerator {
                 .append("            }\n        }\n")
                 .append("        return java.util.Collections.unmodifiableList(out);\n    }\n");
 
-        List<EntityProperty> writable = props.stream().filter(EntityProperty::writable).toList();
-        List<String> skipped = props.stream().filter(p -> !p.writable()).map(EntityProperty::name).toList();
+        List<ProjectionResolver.Component> writable = props.stream().filter(ProjectionResolver.Component::writable).toList();
+        List<String> skipped = props.stream().filter(c -> !c.writable()).map(ProjectionResolver.Component::name).toList();
 
         // toEntity()
         if (entity.instantiable()) {
-            src.append("\n    /** Downward conversion: builds a new entity (protected fields such as ids are never copied). */\n")
+            src.append("\n    /** Downward conversion: builds a new entity (protected fields such as ids, associations and flattened fields are never copied). */\n")
                     .append("    public ").append(e).append(" toEntity() {\n")
                     .append("        ").append(e).append(" entity = new ").append(e).append("();\n");
-            for (EntityProperty p : writable) {
-                src.append("        entity.").append(p.setter()).append("(this.").append(p.name()).append(");\n");
+            for (ProjectionResolver.Component c : writable) {
+                src.append("        entity.").append(c.property().setter()).append("(this.").append(c.name()).append(");\n");
             }
             if (!skipped.isEmpty()) {
-                src.append("        // not written (protected or read-only): ").append(String.join(", ", skipped)).append('\n');
+                src.append("        // not written (protected, read-only, association or flattened): ").append(String.join(", ", skipped)).append('\n');
             }
             src.append("        return entity;\n    }\n");
         }
 
         // merge()
-        src.append("\n    /**\n")
-                .append("     * Targeted update: overwrites only the fields carried by this projection")
-                .append(mergeNulls ? "" : " that are not {@code null}").append(".\n")
-                .append("     * Technical identifiers and creation dates are never modified (sanitised merge).\n")
-                .append("     */\n")
-                .append("    public ").append(e).append(" merge(").append(e).append(" target) {\n")
-                .append("        java.util.Objects.requireNonNull(target, \"target\");\n");
-        for (EntityProperty p : writable) {
-            if (p.primitive() || mergeNulls) {
-                src.append("        target.").append(p.setter()).append("(this.").append(p.name()).append(");\n");
-            } else {
-                src.append("        if (this.").append(p.name()).append(" != null) {\n")
-                        .append("            target.").append(p.setter()).append("(this.").append(p.name()).append(");\n")
-                        .append("        }\n");
+        if (entity.mutable()) {
+            src.append("\n    /**\n")
+                    .append("     * Targeted update: overwrites only the fields carried by this projection")
+                    .append(mergeNulls ? "" : " that are not {@code null}").append(".\n")
+                    .append("     * Technical identifiers, creation dates and associations are never modified (sanitised merge).\n")
+                    .append("     */\n")
+                    .append("    public ").append(e).append(" merge(").append(e).append(" target) {\n")
+                    .append("        java.util.Objects.requireNonNull(target, \"target\");\n");
+            for (ProjectionResolver.Component c : writable) {
+                EntityProperty p = c.property();
+                if (p.primitive() || mergeNulls) {
+                    src.append("        target.").append(p.setter()).append("(this.").append(c.name()).append(");\n");
+                } else {
+                    src.append("        if (this.").append(c.name()).append(" != null) {\n")
+                            .append("            target.").append(p.setter()).append("(this.").append(c.name()).append(");\n")
+                            .append("        }\n");
+                }
             }
+            if (!skipped.isEmpty()) {
+                src.append("        // sanitised, never merged: ").append(String.join(", ", skipped)).append('\n');
+            }
+            src.append("        return target;\n    }\n");
         }
-        if (!skipped.isEmpty()) {
-            src.append("        // sanitised, never merged: ").append(String.join(", ", skipped)).append('\n');
-        }
-        src.append("        return target;\n    }\n}\n");
+        src.append("}\n");
         return src.toString();
+    }
+
+    /** Java expression reading a component from {@code source}. */
+    static String read(ProjectionResolver.Component c) {
+        EntityProperty first = c.property();
+        return switch (c.kind()) {
+            case SIMPLE -> first.read("source");
+            case NESTED_ONE -> c.nestedRecord() + ".of(" + first.read("source") + ")";
+            case NESTED_MANY -> c.nestedRecord() + ".ofAll(" + first.read("source") + ")";
+            case FLATTENED -> {
+                // source.getClient() == null ? null : source.getClient().getNom()
+                List<String> nullChecks = new java.util.ArrayList<>();
+                String owner = "source";
+                for (int i = 0; i < c.chain().size() - 1; i++) {
+                    owner = c.chain().get(i).read(owner);
+                    nullChecks.add(owner + " == null");
+                }
+                yield String.join(" || ", nullChecks) + " ? null : " + c.chain().get(c.chain().size() - 1).read(owner);
+            }
+        };
     }
 }

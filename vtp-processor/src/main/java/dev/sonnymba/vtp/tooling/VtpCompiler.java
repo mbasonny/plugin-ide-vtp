@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.annotation.processing.Processor;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.FileObject;
@@ -38,8 +39,9 @@ public final class VtpCompiler {
 
     private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
     private static final Pattern PUBLIC_TYPE = Pattern.compile(
-            "public\\s+(?:(?:final|abstract|sealed|non-sealed|static)\\s+)*(?:class|interface|enum|record|@interface)\\s+(\\w+)");
-    private static final Pattern ANY_TYPE = Pattern.compile("(?:class|interface|enum|record)\\s+(\\w+)");
+            "public\\s+(?:(?:final|abstract|sealed|non-sealed|static)\\s+)*(?:class|interface|enum|record|@interface)\\s+(\\w+)",
+            Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Pattern ANY_TYPE = Pattern.compile("(?:class|interface|enum|record)\\s+(\\w+)", Pattern.UNICODE_CHARACTER_CLASS);
 
     /** Compilation mode. */
     public enum Mode {
@@ -110,6 +112,15 @@ public final class VtpCompiler {
     }
 
     public Result compile(List<Source> sources, Map<String, String> options, Mode mode) {
+        return compile(sources, options, mode, List.of(), List.of());
+    }
+
+    /**
+     * Compiles with other annotation processors around VTP, in the given order, as javac does
+     * with the processor path (e.g. Lombok before or after VTP).
+     */
+    public Result compile(List<Source> sources, Map<String, String> options, Mode mode,
+                          List<Processor> before, List<Processor> after) {
         long start = System.nanoTime();
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         if (javac == null) {
@@ -132,7 +143,10 @@ public final class VtpCompiler {
         VtpProcessor processor = new VtpProcessor();
         StringWriter out = new StringWriter();
         JavaCompiler.CompilationTask task = javac.getTask(out, files, diagnostics, args, null, units);
-        task.setProcessors(List.of(processor));
+        List<Processor> processors = new ArrayList<>(before);
+        processors.add(processor);
+        processors.addAll(after);
+        task.setProcessors(processors);
         boolean success = task.call();
 
         List<Problem> problems = new ArrayList<>();

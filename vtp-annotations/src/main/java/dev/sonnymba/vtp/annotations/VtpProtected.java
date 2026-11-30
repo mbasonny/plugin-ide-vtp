@@ -11,9 +11,11 @@ import java.lang.annotation.Target;
  * never written by the generated {@code toEntity()} and {@code merge()} methods.
  * Technical identifiers ({@code id}, {@code version}) and creation metadata
  * ({@code createdAt}, {@code dateCreation}, {@code createdBy}) are protected automatically.
+ *
+ * <p>Retention is {@link RetentionPolicy#CLASS}: it survives in jars, nothing is needed at runtime.</p>
  */
 @Documented
-@Retention(RetentionPolicy.SOURCE)
+@Retention(RetentionPolicy.CLASS)
 @Target(ElementType.FIELD)
 public @interface VtpProtected {
 }
