@@ -45,6 +45,9 @@ sources "$VTP_SRC"
 mkdir -p "$(dirname "$HAND_SRC")" && cp -r "$VTP_SRC" "$HAND_SRC"
 cp "$WORK"/capture/gen/bench/domain/*.java "$HAND_SRC/bench/domain/"
 GENERATED=$(find "$WORK/capture/gen" -name '*.java' | wc -l)
+# --- lower bound: a processor that only writes those same records back (bench/replay)
+mkdir -p "$WORK/replay"
+"${JAVAC[@]}" -d "$WORK/replay" "$ROOT/bench/replay/ReplayProcessor.java"
 
 compile_cmd() { # variant out [extra classpath] -> CMD array
   local variant=$1 out=$2 cp=${3:-}
@@ -52,6 +55,8 @@ compile_cmd() { # variant out [extra classpath] -> CMD array
     vtp)         CMD=("${JAVAC[@]}" -d "$out" -cp "$ANN${cp:+:$cp}" -processorpath "$PROC") ;;
     handwritten) CMD=("${JAVAC[@]}" -d "$out" -cp "$ANN${cp:+:$cp}" -proc:none) ;;
     mapstruct)   CMD=("${JAVAC[@]}" -d "$out" -cp "$MS${cp:+:$cp}" -processorpath "$MSP") ;;
+    replay)      CMD=("${JAVAC[@]}" -d "$out" -cp "$ANN${cp:+:$cp}" -processorpath "$WORK/replay" -processor ReplayProcessor
+                      "-Areplay.dir=$WORK/capture/gen") ;;
   esac
 }
 
@@ -85,10 +90,10 @@ measure() {
 }
 
 echo "full builds ($ENTITIES entities, $((ENTITIES * PER_ENTITY)) projections, $RUNS runs + 1 warm-up)" >&2
-VARIANTS=(vtp handwritten); ((HAVE_MS)) && VARIANTS+=(mapstruct)
+VARIANTS=(vtp handwritten replay); ((HAVE_MS)) && VARIANTS+=(mapstruct)
 for ((i = 0; i <= RUNS; i++)); do # run 0 is the warm-up of every variant
   for v in "${VARIANTS[@]}"; do
-    case $v in vtp) src=$VTP_SRC;; handwritten) src=$HAND_SRC;; mapstruct) src=$MS_SRC;; esac
+    case $v in vtp | replay) src=$VTP_SRC;; handwritten) src=$HAND_SRC;; mapstruct) src=$MS_SRC;; esac
     compile_cmd $v "$WORK/out/$v"; sources "$src"
     run_once $v $((i > 0)) "$WORK/out/$v" "${CMD[@]}" "${SRCS[@]}"
   done
@@ -132,7 +137,7 @@ done
   echo
   echo "| Build | Wall median (s) | CPU user+sys median (s) | Peak RSS median (MiB) | Wall min-max (s) | CPU min-max (s) |"
   echo "|---|---|---|---|---|---|"
-  for k in vtp handwritten mapstruct vtp-full handwritten-full mapstruct-full vtp-inc handwritten-inc mapstruct-inc; do
+  for k in vtp handwritten replay mapstruct vtp-full handwritten-full mapstruct-full vtp-inc handwritten-inc mapstruct-inc; do
     [[ -n "${RESULT[$k]:-}" ]] || continue
     read -r w c r mm cm <<<"${RESULT[$k]}"
     echo "| $k | $w | $c | $r | $mm | $cm |"
